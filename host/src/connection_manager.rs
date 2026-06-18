@@ -468,9 +468,7 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
                 {
                     storage.security_level = SecurityLevel::NoEncryption;
                     storage.bondable = false;
-                    if let Some(identity) = storage.peer_identity.as_ref() {
-                        self.security_manager.disconnect(identity);
-                    }
+                    self.security_manager.disconnect(storage);
                 }
                 #[cfg(feature = "att-queued-writes")]
                 storage.prepare_write.clear();
@@ -810,9 +808,14 @@ impl<'d, P: PacketPool> ConnectionManager<'d, P> {
             } else if storage.security_level != SecurityLevel::NoEncryption {
                 return Ok(());
             }
+            // The address the pairing machine is keyed by: the on-air RPA when there is one.
             match storage.peer_identity.as_ref() {
-                Some(identity) => identity.addr,
-                _ => return Err(Error::InvalidValue),
+                Some(identity) => storage
+                    .resolvable_addrs
+                    .peer
+                    .map(|a| Address::new(bt_hci::param::AddrKind::RANDOM, a))
+                    .unwrap_or(identity.addr),
+                None => return Err(Error::InvalidValue),
             }
         };
 

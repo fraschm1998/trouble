@@ -965,21 +965,20 @@ impl<'d> SecurityManager<'d> {
     }
 
     /// Channel disconnected
-    pub(crate) fn disconnect(&self, identity: &Identity) {
+    pub(crate) fn disconnect<P>(&self, storage: &ConnectionStorage<P>) {
         {
             let mut inner = self.inner.borrow_mut();
             if inner
                 .pairing_sm
-                .as_ref()
-                .is_some_and(|sm| sm.peer_address() == identity.addr)
+                .take_if(|p| p.peer_address() == Inner::connection_peer_address(storage))
+                .is_some()
             {
-                inner.pairing_sm = None;
                 inner.finished_waker.wake();
             }
         }
         self.bonds
             .borrow_mut()
-            .retain(|x| x.is_bonded || x.identity != *identity);
+            .retain(|x| x.is_bonded || storage.peer_identity.as_ref() != Some(&x.identity));
     }
 
     /// Handle recevied events from HCI
@@ -1405,6 +1404,24 @@ mod tests {
             );
             assert!(inner.pairing_sm.is_some());
             assert_eq!(inner.pairing_sm.as_ref().unwrap().peer_address(), other);
+            Ok(())
+        }));
+    }
+
+    #[test]
+    fn disconnect_clears_pairing_keyed_by_the_peers_on_air_rpa() {
+        let mgr = setup_manager();
+        let handle = ConnHandle::new(5);
+        let identity = Identity::from(Address::random([0x13, 2, 3, 4, 5, 6]));
+        let rpa = [0x14, 2, 3, 4, 5, 0x46];
+        unwrap!(mgr.connect(handle, identity.addr, LeConnRole::Peripheral, ConnParams::new()));
+        *mgr.security_manager.inner.borrow_mut() = test_inner(Address::random(rpa));
+
+        unwrap!(mgr.with_connected_handle(handle, |storage| {
+            // The host resolved the peer's RPA, so the pairing machine is keyed by it.
+            storage.resolvable_addrs.peer = Some(bt_hci::param::BdAddr::new(rpa));
+            mgr.security_manager.disconnect(storage);
+            assert!(mgr.security_manager.inner.borrow().pairing_sm.is_none());
             Ok(())
         }));
     }
